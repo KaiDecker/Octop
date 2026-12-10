@@ -588,6 +588,7 @@ class UserManager:
         *,
         workspace_root_dir: Any = UNSET,
         token_quota: Any = UNSET,
+        token_period: Any = UNSET,
         max_agents: Any = UNSET,
         allowed_backend_types: Any = UNSET,
         default_backend_type: Any = UNSET,
@@ -601,11 +602,14 @@ class UserManager:
             allowed_backend_types_of,
             assert_default_backend_allowed,
             default_backend_type_of,
+            format_token_quota,
             normalize_allowed_backend_types,
             normalize_default_backend_type,
             normalize_max_agents,
+            normalize_token_period,
             normalize_token_quota,
             normalize_workspace_root_dir,
+            token_quota_rule_of,
         )
 
         row = self._services.user_repo.get_by_username(username)
@@ -617,12 +621,33 @@ class UserManager:
         max_agents_arg: Any = UNSET
         backend_types_arg: Any = UNSET
         default_backend_arg: Any = UNSET
+        quota_value: str | None = None
         if workspace_root_dir is not UNSET:
             root_arg = normalize_workspace_root_dir(workspace_root_dir)
             updates[POLICY_WORKSPACE_ROOT_DIR] = root_arg
-        if token_quota is not UNSET:
-            quota_arg = normalize_token_quota(token_quota)
-            updates[POLICY_TOKEN_QUOTA] = None if quota_arg is None else str(quota_arg)
+        if token_quota is not UNSET or token_period is not UNSET:
+            existing_rule = token_quota_rule_of(
+                self._services.user_policy_repo.get(row.id, POLICY_TOKEN_QUOTA)
+            )
+            if token_quota is not UNSET:
+                quota_arg = normalize_token_quota(token_quota)
+            else:
+                # token_quota not provided but token_period is — read existing
+                if existing_rule is None:
+                    raise OctopError(
+                        ErrorCode.FORBIDDEN,
+                        "cannot set token_period without an existing token_quota",
+                        status=400,
+                    )
+                quota_arg = existing_rule.limit
+            if token_period is not UNSET:
+                period_arg = normalize_token_period(token_period)
+            elif existing_rule is not None:
+                period_arg = existing_rule.period
+            else:
+                period_arg = None
+            quota_value = format_token_quota(quota_arg, period_arg)
+            updates[POLICY_TOKEN_QUOTA] = quota_value
         if max_agents is not UNSET:
             max_agents_arg = normalize_max_agents(max_agents)
             updates[POLICY_MAX_AGENTS] = None if max_agents_arg is None else str(max_agents_arg)
@@ -660,12 +685,12 @@ class UserManager:
                 target=username,
                 payload=root_arg or "",
             )
-        if token_quota is not UNSET:
+        if token_quota is not UNSET or token_period is not UNSET:
             self._services.audit_repo.write(
                 actor=ACTOR_ADMIN,
                 action="user.set_token_quota",
                 target=username,
-                payload=str(quota_arg) if quota_arg is not None else "",
+                payload=quota_value or "",
             )
         if max_agents is not UNSET:
             self._services.audit_repo.write(
@@ -692,8 +717,13 @@ class UserManager:
     async def set_workspace_root_dir(self, username: str, workspace_root_dir: str | None) -> None:
         await self.set_resource_policy(username, workspace_root_dir=workspace_root_dir)
 
-    async def set_token_quota(self, username: str, token_quota: int | None) -> None:
-        await self.set_resource_policy(username, token_quota=token_quota)
+    async def set_token_quota(
+        self,
+        username: str,
+        token_quota: int | None,
+        token_period: Any = UNSET,
+    ) -> None:
+        await self.set_resource_policy(username, token_quota=token_quota, token_period=token_period)
 
     async def set_max_agents(self, username: str, max_agents: int | None) -> None:
         await self.set_resource_policy(username, max_agents=max_agents)

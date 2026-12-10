@@ -28,7 +28,12 @@ def test_token_quota_middleware_rejects_exhausted_user(
         middleware.before_agent({}, None)
 
     assert exc.value.code is ErrorCode.TOKEN_QUOTA_EXCEEDED
-    assert exc.value.details == {"used": 10, "quota": 10}
+    assert exc.value.details == {
+        "used": 10,
+        "quota": 10,
+        "period": None,
+        "timezone": "UTC",
+    }
     policies.get.assert_called_once_with(7, "token_quota")
     usage.total_tokens_for_user.assert_called_once_with(7)
 
